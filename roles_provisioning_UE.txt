@@ -1,0 +1,162 @@
+/**
+ * @NApiVersion 2.1
+ * @NScriptType UserEventScript
+ */
+ /**
+ * Version    Date             Author                     Remark
+ * V1.0       9 Mar 2026     Vinod Kumar             Roles Provisioning - Main UI UE.
+ */
+
+define(['N/record','N/log'], (record, log) => {
+
+    const ACCESS_REQUEST = 'customrecord_access_request';
+
+    const STATUS_APPROVED = 2;
+    const STATUS_PROVISIONED = 3;
+
+    const afterSubmit = (context) => {
+
+        if (context.type !== context.UserEventType.CREATE &&
+            context.type !== context.UserEventType.EDIT){
+            return;
+        }
+
+        try{
+
+            const newRec = context.newRecord;
+            const oldRec = context.oldRecord;
+
+            const newStatus = newRec.getValue('custrecord_ar_status');
+            const oldStatus = oldRec ? oldRec.getValue('custrecord_ar_status') : null;
+
+            // Run only when status becomes Approved
+            if(newStatus != STATUS_APPROVED || oldStatus == STATUS_APPROVED){
+                return;
+            }
+
+            const employeeId = newRec.getValue('custrecord_ar_employee');
+            const roleIds = newRec.getValue('custrecord_ar_role');
+
+            if(!employeeId || !roleIds){
+                log.error('Missing Data','Employee or Roles missing');
+                return;
+            }
+
+            log.debug("Raw Roles", roleIds);
+
+            /* HANDLE MULTISELECT VALUE */
+
+            let rolesToAssign = [];
+
+            if (Array.isArray(roleIds)) {
+
+                rolesToAssign = roleIds;
+
+            } else if (typeof roleIds === 'string') {
+
+                rolesToAssign = roleIds.split(',');
+
+            } else {
+
+                rolesToAssign = [roleIds];
+
+            }
+
+            log.debug("Roles To Assign", rolesToAssign);
+
+            /* LOAD EMPLOYEE */
+
+            const employeeRec = record.load({
+                type: record.Type.EMPLOYEE,
+                id: employeeId,
+                isDynamic: true
+            });
+
+            rolesToAssign.forEach(roleId => {
+
+                if(!roleId) return;
+
+                if(!employeeAlreadyHasRole(employeeRec, roleId)){
+
+                    employeeRec.selectNewLine({
+                        sublistId:'roles'
+                    });
+
+                    employeeRec.setCurrentSublistValue({
+                        sublistId:'roles',
+                        fieldId:'selectedrole',   // UPDATED FIELD ID
+                        value: parseInt(roleId)
+                    });
+
+                    employeeRec.commitLine({
+                        sublistId:'roles'
+                    });
+
+                    log.audit(
+                        "Role Assigned",
+                        `Role ${roleId} assigned to Employee ${employeeId}`
+                    );
+
+                } else {
+
+                    log.audit(
+                        "Role Already Exists",
+                        `Employee already has role ${roleId}`
+                    );
+                }
+
+            });
+
+            /* SAVE EMPLOYEE */
+
+            employeeRec.save({
+                enableSourcing:true,
+                ignoreMandatoryFields:true
+            });
+
+            /* UPDATE REQUEST STATUS */
+
+            record.submitFields({
+                type: ACCESS_REQUEST,
+                id: newRec.id,
+                values:{
+                    custrecord_ar_status: STATUS_PROVISIONED
+                }
+            });
+
+        }
+        catch(e){
+
+            log.error("Provisioning Error", e);
+
+        }
+
+    };
+
+    /* CHECK EXISTING ROLE */
+
+    function employeeAlreadyHasRole(employeeRec, roleId){
+
+        const count = employeeRec.getLineCount({
+            sublistId:'roles'
+        });
+
+        for(let i=0;i<count;i++){
+
+            const existingRole = employeeRec.getSublistValue({
+                sublistId:'roles',
+                fieldId:'selectedrole',   // UPDATED FIELD ID
+                line:i
+            });
+
+            if(existingRole == roleId){
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    return { afterSubmit };
+
+});

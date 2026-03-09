@@ -1,0 +1,31 @@
+/**
+ *@NApiVersion 2.1
+ *@NScriptType ClientScript
+ */
+ * Version    Date             Author                     Remark
+ * V1.0       9 Mar 2026     Vinod Kumar             Roles Provisioning - Main UI CS.
+ */
+
+define(['N/url','N/currentRecord'], function(url,currentRecord){
+    function pageInit(){}
+
+function newRequest(){
+
+    let suiteletURL = url.resolveScript({
+        scriptId:'customscript_access_request_sl',
+        deploymentId:'customdeploy_access_request_sl',
+        params:{
+            action:'new'
+        }
+    });
+
+    window.location.href = suiteletURL;
+
+}
+
+return{
+    newRequest:newRequest,
+    pageInit:pageInit
+}
+
+});

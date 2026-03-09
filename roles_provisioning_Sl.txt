@@ -1,0 +1,334 @@
+/**
+ * @NApiVersion 2.1
+ * @NScriptType Suitelet
+ */
+ * Version    Date             Author                     Remark
+ * V1.0       9 Mar 2026     Vinod Kumar             Roles Provisioning - Main UI SL.
+ */
+
+define(['N/ui/serverWidget','N/runtime','N/search','N/record','N/redirect'],
+(ui, runtime, search, record, redirect) => {
+
+const STATUS_PENDING = 1;
+const ACCESS_REQUEST_RECORD = "customrecord_access_request";
+
+const onRequest = (context) => {
+
+    if (context.request.method === 'GET') {
+
+        const action = context.request.parameters.action;
+
+        if (!action) {
+            showDashboard(context);
+        } 
+        else if (action === 'new') {
+            showRequestForm(context);
+        }
+
+    } else {
+
+        createRequest(context);
+
+    }
+};
+
+function showDashboard(context){
+
+    const form = ui.createForm({
+        title:'NetSuite Access Request'
+    });
+
+    const user = runtime.getCurrentUser();
+    const empInfo = getEmployeeDetails(user.id);
+
+    form.addFieldGroup({
+        id:'custpage_userinfo',
+        label:'User Information'
+    });
+
+    const name = form.addField({
+        id:'custpage_user',
+        type:ui.FieldType.TEXT,
+        label:'User',
+        container:'custpage_userinfo'
+    });
+    name.defaultValue = empInfo.name;
+    name.updateDisplayType({displayType:'inline'});
+
+    const dept = form.addField({
+        id:'custpage_dept',
+        type:ui.FieldType.TEXT,
+        label:'Department',
+        container:'custpage_userinfo'
+    });
+    dept.defaultValue = empInfo.department;
+    dept.updateDisplayType({displayType:'inline'});
+
+    const mgr = form.addField({
+        id:'custpage_mgr',
+        type:ui.FieldType.TEXT,
+        label:'Manager',
+        container:'custpage_userinfo'
+    });
+    mgr.defaultValue = empInfo.manager;
+    mgr.updateDisplayType({displayType:'inline'});
+
+    form.addButton({
+        id:'custpage_new',
+        label:'Submit New Request',
+        functionName:'newRequest'
+    });
+
+    form.clientScriptModulePath = 'SuiteScripts/access_request_cs.js';
+
+    const sublist = form.addSublist({
+        id:'custpage_requests',
+        type:ui.SublistType.LIST,
+        label:'Requests Submitted'
+    });
+
+    sublist.addField({
+        id:'date',
+        type:ui.FieldType.TEXT,
+        label:'Date Requested'
+    });
+
+    sublist.addField({
+        id:'roles',
+        type:ui.FieldType.TEXT,
+        label:'Roles'
+    });
+
+    sublist.addField({
+        id:'status',
+        type:ui.FieldType.TEXT,
+        label:'Status'
+    });
+
+    populateRequests(sublist,user.id);
+
+    context.response.writePage(form);
+}
+
+function showRequestForm(context){
+
+    const form = ui.createForm({
+        title:'Submit Access Request'
+    });
+
+    const user = runtime.getCurrentUser();
+
+    form.addFieldGroup({
+        id:'custpage_roles',
+        label:'Role Request'
+    });
+
+    const roleField = form.addField({
+        id:'custpage_roleselect',
+        type:ui.FieldType.MULTISELECT,
+        label:'Roles',
+        container:'custpage_roles'
+    });
+
+    populateRoles(roleField);
+
+    form.addField({
+        id:'custpage_reason',
+        type:ui.FieldType.TEXTAREA,
+        label:'Reason'
+    });
+
+    const assignedRoles = form.addSublist({
+        id:'custpage_assignedroles',
+        type:ui.SublistType.LIST,
+        label:'Currently Assigned Roles'
+    });
+
+    assignedRoles.addField({
+        id:'role_name',
+        type:ui.FieldType.TEXT,
+        label:'Role'
+    });
+
+    populateAssignedRoles(assignedRoles,user.id);
+
+    form.addSubmitButton({
+        label:'Submit Request'
+    });
+
+    context.response.writePage(form);
+}
+
+function createRequest(context){
+
+    const user = runtime.getCurrentUser();
+
+    const roles = context.request.parameters.custpage_roleselect;
+    const reason = context.request.parameters.custpage_reason;
+
+    const emp = search.lookupFields({
+        type:'employee',
+        id:user.id,
+        columns:['department','supervisor']
+    });
+
+    const dept = emp.department?.[0]?.value;
+    const supervisor = emp.supervisor?.[0]?.value;
+
+    const rec = record.create({
+        type:ACCESS_REQUEST_RECORD
+    });
+
+    rec.setValue({
+        fieldId:'custrecord_ar_employee',
+        value:user.id
+    });
+
+    if(dept){
+        rec.setValue({
+            fieldId:'custrecord_ar_department',
+            value:dept
+        });
+    }
+
+    if(supervisor){
+        rec.setValue({
+            fieldId:'custrecord_ar_supervisor',
+            value:supervisor
+        });
+    }
+
+    rec.setValue({
+        fieldId:'custrecord_ar_role',
+        value:roles
+    });
+
+    rec.setValue({
+        fieldId:'custrecord_ar_reason',
+        value:reason
+    });
+
+    rec.setValue({
+        fieldId:'custrecord_ar_status',
+        value:STATUS_PENDING
+    });
+
+    rec.save();
+
+    redirect.toSuitelet({
+        scriptId:runtime.getCurrentScript().id,
+        deploymentId:runtime.getCurrentScript().deploymentId
+    });
+}
+
+function populateRoles(field){
+
+    const roleSearch = search.create({
+        type:'role',
+        columns:['name']
+    });
+
+    roleSearch.run().each(function(res){
+
+        field.addSelectOption({
+            value:res.id,
+            text:res.getValue('name')
+        });
+
+        return true;
+
+    });
+}
+
+function populateAssignedRoles(sublist, empId){
+
+    const emp = record.load({
+        type:'employee',
+        id:empId
+    });
+
+    const lineCount = emp.getLineCount({
+        sublistId:'roles'
+    });
+
+    let lineIndex = 0;
+
+    for(let i = 0; i < lineCount; i++){
+
+        const roleName = emp.getSublistText({
+            sublistId:'roles',
+            fieldId:'role',
+            line:i
+        });
+
+        // prevent null / empty value error
+        if(roleName){
+
+            sublist.setSublistValue({
+                id:'role_name',
+                line:lineIndex,
+                value:String(roleName)
+            });
+
+            lineIndex++;
+        }
+    }
+}
+
+function getEmployeeDetails(empId){
+
+    const emp = search.lookupFields({
+        type:'employee',
+        id:empId,
+        columns:['entityid','department','supervisor']
+    });
+
+    return{
+        name:emp.entityid,
+        department: emp.department?.[0]?.text || '',
+        manager: emp.supervisor?.[0]?.text || ''
+    }
+}
+
+function populateRequests(sublist,empId){
+
+    const reqSearch = search.create({
+        type:ACCESS_REQUEST_RECORD,
+        filters:[
+            ['custrecord_ar_employee','is',empId]
+        ],
+        columns:[
+            'created',
+            'custrecord_ar_role',
+            'custrecord_ar_status'
+        ]
+    });
+
+    const results = reqSearch.run().getRange({start:0,end:50});
+
+    for(let i=0;i<results.length;i++){
+
+        sublist.setSublistValue({
+            id:'date',
+            line:i,
+            value:results[i].getValue('created')
+        });
+
+        sublist.setSublistValue({
+            id:'roles',
+            line:i,
+            value:results[i].getText('custrecord_ar_role')
+        });
+
+        sublist.setSublistValue({
+            id:'status',
+            line:i,
+            value:results[i].getText('custrecord_ar_status')
+        });
+
+    }
+}
+
+return { onRequest };
+
+});
